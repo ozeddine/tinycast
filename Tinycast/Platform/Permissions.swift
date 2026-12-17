@@ -17,7 +17,7 @@ struct PrivacySettings {
 
     init(version: OperatingSystemVersion) {
         switch (version.majorVersion, version.minorVersion) {
-        case (26, _):
+        case (...26, _):
             appControl = Self.accessibility
         case (27, 0...2):
             appControl = Self.deviceControl
