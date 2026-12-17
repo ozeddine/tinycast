@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
   <a href="#build"><strong>Build</strong></a> ·
   <a href="#macos-15-compatibility"><strong>macOS 15 Notes</strong></a> ·
   <a href="FORK.md"><strong>Fork Policy</strong></a> ·
@@ -47,6 +48,19 @@ Everything in Tinycast builds against the macOS 26 SDK with a `15.0` deployment 
   Ollama, Codex, Claude, etc.) and on-device CoreML Dictation work on macOS 15.
 - **In-app Updates:** Pointed at `ozeddine/tinycast` so your Sequoia build will not be overwritten
   by upstream macOS 26 releases.
+
+## Install
+
+Download the latest Apple silicon (`arm64`) DMG from
+[Releases](https://github.com/ozeddine/tinycast/releases/latest) and drag `Tinycast.app` to
+`/Applications`.
+
+Because release builds are self-signed (not notarized with an Apple Developer ID), clear the
+quarantine attribute once after downloading:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/Tinycast.app"
+```
 
 ## Build
 

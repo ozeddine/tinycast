@@ -31,6 +31,9 @@ the dates they were introduced.
   - Added Xcode 26.3 / Swift 6.2 compatibility fixes in `OverflowFade.swift`, `CalcEngine.swift`,
     `HyperKeyEngine.swift`, `ProcessLink.swift`, `CalendarSettingsView.swift`, and
     `OnboardingSetupPages.swift`.
+  - Fixed `PrivacySettings.init(version:)` in `Permissions.swift` (`case (...26, _):`) so macOS 15
+    labels Accessibility correctly and opens the Full Disk Access pane instead of falling through to
+    the macOS 27.3+ branch.
   - Retargeted in-app release feed in `ReleaseFeed.swift` from `abue-ammar/tinycast` to
     `ozeddine/tinycast`.
   - Updated `README.md` and added `FORK.md`, `Scripts/verify-macos15.sh`, and
