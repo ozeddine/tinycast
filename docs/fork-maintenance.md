@@ -63,13 +63,33 @@ adjustments.
 ## Local Signed Build & Install
 
 Create the `Tinycast Self-Signed` identity once per [docs/signing.md](signing.md) so macOS keeps
-your Accessibility and Full Disk Access permissions across rebuilds.
+your Accessibility and Full Disk Access permissions across rebuilds *(note: with OpenSSL 3, pass
+`-legacy` to `openssl pkcs12 -export` so `security import` accepts the `.p12`)*.
 
-Then build a signed Release DMG (keep `CFBundleShortVersionString` clean `X.Y.Z` without the
+Build a signed Release `Tinycast.app` (keep `CFBundleShortVersionString` clean `X.Y.Z` without the
 `-sequoia` suffix):
 
 ```sh
-./Scripts/build-dmg.sh 0.20.0
+mkdir -p build
+xcodebuild -project Tinycast.xcodeproj -scheme Tinycast -configuration Release \
+  -destination "platform=macOS,arch=arm64" \
+  -derivedDataPath build/DerivedData \
+  SWIFT_COMPILATION_MODE=incremental \
+  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Tinycast Self-Signed" \
+  OTHER_CODE_SIGN_FLAGS="--timestamp=none" \
+  MARKETING_VERSION="0.20.0" \
+  build
+```
+
+Package a compressed DMG on macOS 15 (upstream `Scripts/make-dmg.sh` uses macOS 26's
+`diskutil image create --volumeName`):
+
+```sh
+STAGE="$(mktemp -d /tmp/tinycast-dmg.XXXXXX)"
+ditto build/DerivedData/Build/Products/Release/Tinycast.app "$STAGE/Tinycast.app"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "Tinycast" -srcfolder "$STAGE" -ov -format UDZO build/Tinycast-0.20.0.dmg
+rm -rf "$STAGE"
 ```
 
 Or build a side-by-side Debug app (`Tinycast Dev.app`, bundle ID `com.abueammar.tinycast.dev`) to
