@@ -800,8 +800,69 @@ enum Theme {
     }
 }
 
+private struct CompatibleGlassModifier<S: Shape>: ViewModifier {
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+    let isEnabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            if isEnabled {
+                content.glassEffect(resolvedGlass, in: shape)
+            } else {
+                content.glassEffect(.identity, in: shape)
+            }
+        } else {
+            content.background {
+                if isEnabled {
+                    shape
+                        .fill(.ultraThinMaterial)
+                        .overlay {
+                            if let tint { shape.fill(tint) }
+                        }
+                        .overlay { shape.stroke(Theme.Colors.border.opacity(0.6), lineWidth: 0.5) }
+                }
+            }
+        }
+    }
+
+    @available(macOS 26.0, *)
+    private var resolvedGlass: Glass {
+        var glass = Glass.regular
+        if let tint { glass = glass.tint(tint) }
+        if interactive { glass = glass.interactive() }
+        return glass
+    }
+}
+
+struct CompatibleGlassContainer<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing, content: content)
+        } else {
+            content()
+        }
+    }
+}
+
 extension View {
     func frosted(in shape: some Shape) -> some View {
-        glassEffect(.regular.interactive(), in: shape)
+        compatibleGlass(in: shape, interactive: true)
+    }
+
+    func compatibleGlass(
+        in shape: some Shape,
+        tint: Color? = nil,
+        interactive: Bool = false,
+        isEnabled: Bool = true
+    ) -> some View {
+        modifier(
+            CompatibleGlassModifier(
+                shape: shape, tint: tint, interactive: interactive, isEnabled: isEnabled))
     }
 }

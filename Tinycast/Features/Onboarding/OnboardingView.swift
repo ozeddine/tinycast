@@ -162,7 +162,8 @@ struct OnboardingView: View {
             .foregroundStyle(usesReturn ? Color.white : Color.primary)
         }
         .padding(Theme.Spacing.xs)
-        .glassEffect(.regular.tint(usesReturn ? Theme.Colors.brand : nil).interactive(), in: Capsule())
+        .compatibleGlass(
+            in: Capsule(), tint: usesReturn ? Theme.Colors.brand : nil, interactive: true)
         .keyboardShortcut(usesReturn ? .defaultAction : nil)
     }
 

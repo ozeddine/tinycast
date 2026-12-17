@@ -373,7 +373,11 @@ struct RootPaletteView: View {
                 .background(isCollapsed ? .clear : Theme.Colors.panelScrim)
                 // Square, as rounded glass feathers its edge; the clip alone cuts a crisp corner.
                 .background {
-                    Color.clear.glassEffect(isCollapsed ? .identity : .regular, in: Rectangle())
+                    if #available(macOS 26.0, *) {
+                        Color.clear.glassEffect(isCollapsed ? .identity : .regular, in: Rectangle())
+                    } else if !isCollapsed {
+                        GlassEffectView()
+                    }
                 }
                 .overlay {
                     Theme.Colors.dialogDimming
@@ -454,6 +458,11 @@ struct RootPaletteView: View {
     /// Split from `body` for the same reason `keyHandlers` is: one chain cannot carry them all.
     @ViewBuilder
     private func stateObservers(_ content: some View) -> some View {
+        secondaryStateObservers(primaryStateObservers(content))
+    }
+
+    @ViewBuilder
+    private func primaryStateObservers(_ content: some View) -> some View {
         emojiObservers(content)
             // Every show bumps focusToken so the search field refocuses.
             .onChange(of: vm.focusToken) {
@@ -483,6 +492,11 @@ struct RootPaletteView: View {
                     extensions.dispatch(handler: handler, arguments: [vm.query])
                 }
             }
+    }
+
+    @ViewBuilder
+    private func secondaryStateObservers(_ content: some View) -> some View {
+        content
             // Anything typed while the command was still starting predates its handler.
             .onChange(of: extensionScreen.searchTextHandler) { previous, handler in
                 guard previous == nil, let handler, !vm.query.isEmpty else { return }
