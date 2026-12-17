@@ -75,7 +75,7 @@ private struct WeatherCityPicker: View {
         }
         if !search.matches.isEmpty {
             VStack(spacing: Theme.Spacing.xxs) {
-                ForEach(search.matches.enumerated(), id: \.offset) { index, match in
+                ForEach(Array(search.matches.enumerated()), id: \.offset) { index, match in
                     let selected = index == search.highlight
                     Button {
                         search.choose(index)

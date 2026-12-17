@@ -150,7 +150,7 @@ enum OnboardingSetupPages {
             .buttonStyle(.plain)
             .accessibilityRepresentation {
                 DisclosureGroup(
-                    "Items to import", isExpanded: Binding(get: { showsItems }, set: setItemsExpanded)
+                    "Items to import", isExpanded: Binding(get: { showsItems }, set: { setItemsExpanded($0) })
                 ) {
                     EmptyView()
                 }
@@ -219,13 +219,10 @@ enum OnboardingSetupPages {
                         .allowsHitTesting(false)
                 }
             }
-            .dropDestination(for: URL.self, isEnabled: !model.importing) { files, _ in
-                if files.count == 1, let file = files.first { model.selectFile(file) }
-            }
-            .dropConfiguration { DropConfiguration(operation: $0.itemsCount == 1 ? .copy : .forbidden) }
-            .onDropSessionUpdated { session in
-                targeted = session.itemsCount == 1 && (session.phase == .entering || session.phase == .active)
-            }
+            .modifier(
+                OnboardingFileDropModifier(
+                    isEnabled: !model.importing, targeted: $targeted,
+                    onSelect: { model.selectFile($0) }))
         }
 
         @ViewBuilder private var fileLabel: some View {
@@ -342,6 +339,35 @@ enum OnboardingSetupPages {
                 .frame(width: diameter, height: diameter)
                 .background(Theme.Onboarding.featureIconFill, in: Circle())
                 .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct OnboardingFileDropModifier: ViewModifier {
+    let isEnabled: Bool
+    @Binding var targeted: Bool
+    let onSelect: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content
+                .dropDestination(for: URL.self, isEnabled: isEnabled) { files, _ in
+                    if files.count == 1, let file = files.first { onSelect(file) }
+                }
+                .dropConfiguration { DropConfiguration(operation: $0.itemsCount == 1 ? .copy : .forbidden) }
+                .onDropSessionUpdated { session in
+                    targeted =
+                        session.itemsCount == 1 && (session.phase == .entering || session.phase == .active)
+                }
+        } else {
+            content
+                .dropDestination(for: URL.self) { files, _ in
+                    guard isEnabled, files.count == 1, let file = files.first else { return false }
+                    onSelect(file)
+                    return true
+                } isTargeted: { isTargeted in
+                    targeted = isEnabled && isTargeted
+                }
         }
     }
 }

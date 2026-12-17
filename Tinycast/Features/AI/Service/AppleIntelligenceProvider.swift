@@ -1,16 +1,35 @@
-import FoundationModels
 import Foundation
+#if canImport(FoundationModels)
+import FoundationModels
+#endif
+
+enum AppleIntelligenceGuardrails: Sendable {
+    case `default`
+    case permissiveContentTransformations
+
+    #if canImport(FoundationModels)
+    @available(macOS 26.0, *)
+    var foundationModelsValue: SystemLanguageModel.Guardrails {
+        switch self {
+        case .default: .default
+        case .permissiveContentTransformations: .permissiveContentTransformations
+        }
+    }
+    #endif
+}
 
 /// The only provider with nothing to configure, so a first run may select it unasked.
 struct AppleIntelligenceProvider: AIProvider {
     /// The caller's, not a constant: the default filter refuses text the reader already wrote.
-    let guardrails: SystemLanguageModel.Guardrails
+    let guardrails: AppleIntelligenceGuardrails
 
-    init(guardrails: SystemLanguageModel.Guardrails = .default) {
+    init(guardrails: AppleIntelligenceGuardrails = .default) {
         self.guardrails = guardrails
     }
 
     static func status() -> AppleIntelligenceStatus {
+        #if canImport(FoundationModels)
+        guard #available(macOS 26.0, *) else { return .deviceNotEligible }
         switch SystemLanguageModel.default.availability {
         case .available: return .available
         case .unavailable(.deviceNotEligible): return .deviceNotEligible
@@ -18,10 +37,21 @@ struct AppleIntelligenceProvider: AIProvider {
         case .unavailable(.modelNotReady): return .modelNotReady
         @unknown default: return .modelNotReady
         }
+        #else
+        return .deviceNotEligible
+        #endif
     }
 
     func stream(_ request: AIRequest) -> AIProviderStream {
         AIProviderStream { continuation in
+            #if canImport(FoundationModels)
+            guard #available(macOS 26.0, *) else {
+                continuation.finish(
+                    throwing: AIProviderError.unavailable(
+                        AppleIntelligenceStatus.deviceNotEligible.message
+                            ?? String(localized: "Apple Intelligence requires macOS 26 or later.")))
+                return
+            }
             // Session and stream are born here: `ResponseStream` is `sending` and cannot cross.
             let task = Task.detached {
                 do {
@@ -33,7 +63,7 @@ struct AppleIntelligenceProvider: AIProvider {
                         throw AIProviderError.responseFailed(String(localized: "There was nothing to send."))
                     }
                     let session = LanguageModelSession(
-                        model: SystemLanguageModel(guardrails: guardrails),
+                        model: SystemLanguageModel(guardrails: guardrails.foundationModelsValue),
                         transcript: turn.transcript)
                     let options = GenerationOptions(
                         maximumResponseTokens: min(
@@ -55,10 +85,18 @@ struct AppleIntelligenceProvider: AIProvider {
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
+            #else
+            continuation.finish(
+                throwing: AIProviderError.unavailable(
+                    AppleIntelligenceStatus.deviceNotEligible.message
+                        ?? String(localized: "Apple Intelligence requires macOS 26 or later.")))
+            #endif
         }
     }
 
+    #if canImport(FoundationModels)
     /// Split the way a session takes it: the newest user turn is the prompt, the rest a transcript.
+    @available(macOS 26.0, *)
     static func turn(for request: AIRequest) -> (prompt: String?, transcript: Transcript) {
         var entries: [Transcript.Entry] = []
         if let instructions = request.instructions, !instructions.isEmpty {
@@ -89,6 +127,7 @@ struct AppleIntelligenceProvider: AIProvider {
     }
 
     /// Plain sentences: the only detail these carry is a `debugDescription` written for a log.
+    @available(macOS 26.0, *)
     static func providerError(_ error: LanguageModelSession.GenerationError) -> AIProviderError {
         switch error {
         case .exceededContextWindowSize:
@@ -119,4 +158,5 @@ struct AppleIntelligenceProvider: AIProvider {
                 String(localized: "Apple Intelligence could not complete the response."))
         }
     }
+    #endif
 }

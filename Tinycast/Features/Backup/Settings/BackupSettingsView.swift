@@ -337,7 +337,7 @@ struct ImportReportView: View {
         FeatureSetupReview(features: report.setup, showSettings: showSettings)
         if !report.skipped.isEmpty {
             Text("Skipped").font(.headline)
-            ForEach(report.skipped.enumerated(), id: \.offset) { _, item in
+            ForEach(Array(report.skipped.enumerated()), id: \.offset) { _, item in
                 LabeledContent {
                     if let feature = item.destination {
                         Button(feature.title) {

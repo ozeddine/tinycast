@@ -4,44 +4,84 @@ import Network
 @MainActor
 final class MCPOAuthListener {
     nonisolated static let redirectURI = "http://127.0.0.1:4962/callback"
-    private var task: Task<Void, Never>?
+    private var listener: NWListener?
+    private var timeoutTask: Task<Void, Never>?
+    private var connectionTasks: Set<Task<Void, Never>> = []
     private var ready: CheckedContinuation<Void, Error>?
     private var reply: CheckedContinuation<String, Error>?
+    private var closed: CheckedContinuation<Void, Never>?
     private var result: Result<String, Error>?
     private var accepted = false
+    private var isCancelled = false
 
-    isolated deinit { task?.cancel() }
+    isolated deinit {
+        listener?.cancel()
+        timeoutTask?.cancel()
+        for task in connectionTasks { task.cancel() }
+    }
 
     func start(
         state: String, issuer: String, requiresIssuer: Bool, timeout: Duration = .seconds(300)
     ) async throws {
         guard result == nil else { throw CancellationError() }
-        let listener = try NetworkListener(
-            using: .parameters { TCP() }
-                .localEndpoint(.hostPort(host: .ipv4(.loopback), port: 4962)))
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(
+            host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: 4962)!)
+        let listener = try NWListener(using: params)
         listener.newConnectionLimit = 16
+        self.listener = listener
+        let queue = DispatchQueue(label: "tinycast.mcp-oauth-listener")
         try await withTaskCancellationHandler {
             try Task.checkCancellation()
             try await withCheckedThrowingContinuation { continuation in
                 ready = continuation
-                task = Task { [weak self] in
-                    do {
-                        try await withThrowingTaskGroup(of: Void.self) { group in
-                            group.addTask { [weak self] in
-                                try await self?.run(
-                                    listener, state: state, issuer: issuer, requiresIssuer: requiresIssuer)
-                            }
-                            group.addTask {
-                                try await Task.sleep(for: timeout)
-                                throw MCPOAuth.Failure.timedOut
-                            }
-                            defer { group.cancelAll() }
-                            _ = try await group.next()
+                listener.stateUpdateHandler = { [weak self] status in
+                    Task { @MainActor [weak self] in
+                        switch status {
+                        case .ready:
+                            self?.ready?.resume()
+                            self?.ready = nil
+                        case .waiting, .failed:
+                            self?.finish(.failure(MCPOAuth.Failure.listenerUnavailable))
+                        case .cancelled:
+                            self?.isCancelled = true
+                            self?.closed?.resume()
+                            self?.closed = nil
+                        default: break
                         }
-                    } catch {
-                        self?.finish(.failure(error))
                     }
                 }
+                listener.newConnectionHandler = { [weak self] connection in
+                    connection.start(queue: queue)
+                    Task { @MainActor [weak self] in
+                        guard let self, self.result == nil else {
+                            connection.cancel()
+                            return
+                        }
+                        var handleTask: Task<Void, Never>?
+                        handleTask = Task { [weak self] in
+                            defer {
+                                connection.cancel()
+                                if let handleTask {
+                                    Task { @MainActor [weak self] in
+                                        self?.connectionTasks.remove(handleTask)
+                                    }
+                                }
+                            }
+                            await self?.receive(
+                                connection, state: state, issuer: issuer,
+                                requiresIssuer: requiresIssuer)
+                        }
+                        if let handleTask { self.connectionTasks.insert(handleTask) }
+                    }
+                }
+                timeoutTask = Task { [weak self] in
+                    do {
+                        try await Task.sleep(for: timeout)
+                        self?.finish(.failure(MCPOAuth.Failure.timedOut))
+                    } catch {}
+                }
+                listener.start(queue: queue)
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.cancel() }
@@ -63,7 +103,10 @@ final class MCPOAuthListener {
     /// Cancels, then returns once the listener has let go of its fixed port.
     func close() async {
         cancel()
-        await task?.value
+        if listener != nil && !isCancelled {
+            await withCheckedContinuation { closed = $0 }
+        }
+        await timeoutTask?.value
     }
 
     private func finish(_ result: Result<String, Error>) {
@@ -73,35 +116,22 @@ final class MCPOAuthListener {
         ready = nil
         reply?.resume(with: result)
         reply = nil
-        task?.cancel()
-    }
-
-    private func run(
-        _ listener: NetworkListener<TCP>, state: String, issuer: String, requiresIssuer: Bool
-    ) async throws {
-        try await listener.onStateUpdate { [weak self] _, status in
-            switch status {
-            case .ready:
-                self?.ready?.resume()
-                self?.ready = nil
-            case .waiting, .failed:
-                self?.finish(.failure(MCPOAuth.Failure.listenerUnavailable))
-            default: break
-            }
-        }.run { [weak self] connection in
-            await self?.receive(connection, state: state, issuer: issuer, requiresIssuer: requiresIssuer)
-        }
+        timeoutTask?.cancel()
+        listener?.newConnectionHandler = nil
+        listener?.cancel()
+        for task in connectionTasks { task.cancel() }
+        connectionTasks.removeAll()
     }
 
     private func read(
-        _ connection: NetworkConnection<TCP>, state: String, issuer: String, requiresIssuer: Bool
+        _ connection: NWConnection, state: String, issuer: String, requiresIssuer: Bool
     ) async throws {
         var bytes = Data()
         while bytes.count < 8192 {
-            let message = try await connection.receive(atLeast: 1, atMost: 8192 - bytes.count)
-            bytes.append(message.content)
+            let message = try await Self.receiveChunk(from: connection, min: 1, max: 8192 - bytes.count)
+            bytes.append(message.data)
             if bytes.range(of: Data("\r\n\r\n".utf8)) != nil { break }
-            if message.metadata.endOfStream { return }
+            if message.isComplete { return }
         }
         guard !accepted else { return }
         guard let request = String(bytes: bytes, encoding: .utf8), request.contains("\r\n\r\n") else {
@@ -131,7 +161,7 @@ final class MCPOAuthListener {
             + "Connection: close\r\nContent-Length: \(page.utf8.count)\r\n\r\n\(page)"
         if outcome != nil { self.accepted = true }
         do {
-            try await connection.send(Data(response.utf8), endOfStream: true)
+            try await Self.sendFinal(Data(response.utf8), on: connection)
         } catch {
             if let outcome { self.finish(outcome) }
             throw error
@@ -140,7 +170,7 @@ final class MCPOAuthListener {
     }
 
     private func receive(
-        _ connection: NetworkConnection<TCP>, state: String, issuer: String, requiresIssuer: Bool
+        _ connection: NWConnection, state: String, issuer: String, requiresIssuer: Bool
     ) async {
         do {
             try await withThrowingTaskGroup(of: Void.self) { group in
@@ -153,6 +183,35 @@ final class MCPOAuthListener {
                 _ = try await group.next()
             }
         } catch { return }
+    }
+
+    private nonisolated static func receiveChunk(
+        from connection: NWConnection, min: Int, max: Int
+    ) async throws -> (data: Data, isComplete: Bool) {
+        try await withCheckedThrowingContinuation { continuation in
+            connection.receive(minimumIncompleteLength: min, maximumLength: max) {
+                content, _, isComplete, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume(returning: (content ?? Data(), isComplete))
+                }
+            }
+        }
+    }
+
+    private nonisolated static func sendFinal(_ data: Data, on connection: NWConnection) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            connection.send(
+                content: data, contentContext: .finalMessage, isComplete: true,
+                completion: .contentProcessed { error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else {
+                        continuation.resume()
+                    }
+                })
+        }
     }
 }
 
