@@ -11,7 +11,7 @@ struct AvailableRelease: Codable, Hashable, Sendable {
 
 /// Nothing throws: an unusable body means nothing to install, and the pump retries.
 enum ReleaseFeed {
-    static let repository = "abue-ammar/tinycast"
+    static let repository = "ozeddine/tinycast"
 
     /// The newest release this channel accepts, ignoring drafts and anything without a usable zip.
     static func newest(from data: Data, channel: ReleaseChannel) -> AvailableRelease? {
